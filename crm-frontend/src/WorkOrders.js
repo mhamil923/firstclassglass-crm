@@ -25,11 +25,11 @@ const STATUS_LIST = [
 ];
 
 /**
- * Tabs that get the DAYS WAITING column. These are the three "parked" statuses
+ * Tabs that get the DAYS WAITING column. These are the "parked" statuses
  * where a work order sits until someone acts, so age is the signal that matters.
  * The tab is sorted longest-waiting first.
  */
-const AGING_TABS = ["Waiting on Parts", "Needs to be Scheduled", "Waiting for Approval"];
+const AGING_TABS = ["Waiting on Parts", "Needs to be Scheduled", "Waiting for Approval", "Needs to be Quoted"];
 
 // ---------- helpers ----------
 const norm = (v) => (v ?? "").toString().trim();
@@ -505,7 +505,7 @@ export default function WorkOrders() {
 
   const setFilter = (value) => setSelectedFilter(value);
 
-  // Days Waiting column: the three parked-status tabs. Parts indicator: Waiting
+  // Days Waiting column: the parked-status tabs. Parts indicator: Waiting
   // on Parts only — it's the only tab where a PO's pickup state is the next action.
   const showAging = AGING_TABS.includes(selectedFilter);
   const showParts = selectedFilter === "Waiting on Parts";
