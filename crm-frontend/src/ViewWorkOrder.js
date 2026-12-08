@@ -601,6 +601,18 @@ First Class Glass & Mirror, Inc.
 }
 
 /* ---------- Simple “stacked field” wrapper ---------- */
+// Additional contacts column: JSON array of { label, phone, email }.
+// Normalizes every row to string fields so inputs stay controlled.
+function parseExtraContacts(raw) {
+  let arr = raw;
+  if (!arr) return [];
+  if (typeof arr === "string") {
+    try { arr = JSON.parse(arr); } catch { return []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.map((c) => ({ label: c?.label || "", phone: c?.phone || "", email: c?.email || "" }));
+}
+
 function Field({ label, children, hint }) {
   return (
     <div className="wo-field">
@@ -761,6 +773,7 @@ export default function ViewWorkOrder() {
     poSupplier: "",
     poPickedUp: false,
     referralSource: "",
+    extraContacts: [],
   });
 
   const patchEdit = (patch) => setEdit((e) => ({ ...e, ...patch }));
@@ -791,6 +804,7 @@ export default function ViewWorkOrder() {
       poSupplier: workOrder.poSupplier || poSupplier || "",
       poPickedUp: !!workOrder.poPickedUp,
       referralSource: workOrder.referralSource || "",
+      extraContacts: parseExtraContacts(workOrder.extraContacts),
     });
     setEditMode(true);
   };
@@ -1371,6 +1385,7 @@ export default function ViewWorkOrder() {
     photoPath,
     customerPhone,
     customerEmail,
+    extraContacts,
     estimatePdfPath,
     poPdfPath,
     poSupplier: woPoSupplier,
@@ -1378,6 +1393,8 @@ export default function ViewWorkOrder() {
     referralSource,
     id: woId,
   } = workOrder;
+
+  const extraContactsList = parseExtraContacts(extraContacts);
 
   const cleanedPo = displayPO(workOrderNumber, poNumber);
   const cleanedWo = displayWO(workOrderNumber);
@@ -1776,6 +1793,12 @@ export default function ViewWorkOrder() {
       form.append("customer", (edit.customer || "").trim());
       form.append("customerPhone", (edit.customerPhone || "").trim());
       form.append("customerEmail", (edit.customerEmail || "").trim());
+      form.append(
+        "extraContacts",
+        JSON.stringify(
+          (edit.extraContacts || []).filter((c) => (c.phone || "").trim() || (c.email || "").trim())
+        )
+      );
 
       // Location set (legacy + explicit)
       form.append("siteName", (edit.siteName || "").trim());
@@ -3674,6 +3697,106 @@ export default function ViewWorkOrder() {
                   )}
                 </Field>
               </div>
+
+              <Field
+                label="Additional Contacts"
+                hint={editMode ? "Extra numbers and emails — e.g. office line vs on-site contact" : null}
+              >
+                {editMode ? (
+                  <div>
+                    {(edit.extraContacts || []).map((c, i) => (
+                      <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
+                        <input
+                          className="control input"
+                          style={{ flex: "0 0 160px" }}
+                          placeholder="Label (On-site, Office…)"
+                          value={c.label}
+                          onChange={(e) =>
+                            patchEdit({
+                              extraContacts: edit.extraContacts.map((x, j) =>
+                                j === i ? { ...x, label: e.target.value } : x
+                              ),
+                            })
+                          }
+                        />
+                        <input
+                          className="control input"
+                          type="tel"
+                          style={{ flex: "0 0 160px" }}
+                          placeholder="Phone"
+                          value={c.phone}
+                          onChange={(e) =>
+                            patchEdit({
+                              extraContacts: edit.extraContacts.map((x, j) =>
+                                j === i ? { ...x, phone: e.target.value } : x
+                              ),
+                            })
+                          }
+                        />
+                        <input
+                          className="control input"
+                          type="email"
+                          style={{ flex: 1 }}
+                          placeholder="Email"
+                          value={c.email}
+                          onChange={(e) =>
+                            patchEdit({
+                              extraContacts: edit.extraContacts.map((x, j) =>
+                                j === i ? { ...x, email: e.target.value } : x
+                              ),
+                            })
+                          }
+                        />
+                        <button
+                          type="button"
+                          title="Remove contact"
+                          onClick={() =>
+                            patchEdit({ extraContacts: edit.extraContacts.filter((_, j) => j !== i) })
+                          }
+                          style={{ background: "transparent", border: "none", color: "var(--accent-red, #dc2626)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchEdit({
+                          extraContacts: [
+                            ...(edit.extraContacts || []),
+                            { label: "", phone: "", email: "" },
+                          ],
+                        })
+                      }
+                      style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid var(--accent-blue, #3b82f6)", background: "transparent", color: "var(--accent-blue, #3b82f6)", cursor: "pointer", fontWeight: 600 }}
+                    >
+                      + Add Contact
+                    </button>
+                  </div>
+                ) : extraContactsList.length ? (
+                  <div className="value">
+                    {extraContactsList.map((c, i) => (
+                      <div key={i} style={{ marginBottom: 4 }}>
+                        {c.label ? <strong>{c.label}: </strong> : null}
+                        {c.phone ? (
+                          <a href={`tel:${c.phone}`} style={{ color: "var(--accent-blue)", textDecoration: "none" }}>
+                            {c.phone}
+                          </a>
+                        ) : null}
+                        {c.phone && c.email ? " · " : null}
+                        {c.email ? (
+                          <a href={`mailto:${c.email}`} style={{ color: "var(--accent-blue)", textDecoration: "none" }}>
+                            {c.email}
+                          </a>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="value">—</div>
+                )}
+              </Field>
 
               <Field label="Referral Source" hint={editMode ? "How did this work order come to us?" : null}>
                 {editMode ? (

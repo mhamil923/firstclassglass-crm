@@ -541,6 +541,9 @@ async function ensureCols() {
     { name: 'sitePhone',         type: 'VARCHAR(32) NULL' },
     { name: 'customerPhone',     type: 'VARCHAR(32) NULL' },
     { name: 'customerEmail',     type: 'VARCHAR(255) NULL' },
+    // Additional per-WO contacts (office vs on-site number, extra emails):
+    // JSON array of { label, phone, email }. NULL when none.
+    { name: 'extraContacts',     type: 'TEXT NULL' },
     { name: 'dayOrder',          type: 'INT NULL' },
     { name: 'workOrderNumber',   type: 'VARCHAR(64) NULL' },
     { name: 'siteAddress',       type: 'VARCHAR(255) NULL' },
@@ -8337,6 +8340,25 @@ app.get('/test-extract-pdf', authenticate, async (req, res) => {
 });
 
 // CREATE work order
+// Additional contacts: JSON array of { label, phone, email }. Accepts an
+// array or a JSON string (FormData sends strings). Returns a clean JSON
+// string, or NULL when nothing usable remains — so an emptied list clears
+// the column instead of storing '[]'.
+function normalizeExtraContacts(raw) {
+  if (raw == null || raw === '') return null;
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try { arr = JSON.parse(raw); } catch { return null; }
+  }
+  if (!Array.isArray(arr)) return null;
+  const clean = arr.slice(0, 10).map((c) => ({
+    label: String(c?.label ?? '').trim().slice(0, 100),
+    phone: String(c?.phone ?? '').trim().slice(0, 32),
+    email: String(c?.email ?? '').trim().slice(0, 255),
+  })).filter((c) => c.phone || c.email);
+  return clean.length ? JSON.stringify(clean) : null;
+}
+
 app.post('/work-orders', authenticate, withMulter(upload.any()), async (req, res) => {
   try {
     if (!SCHEMA.columnsReady) {
@@ -8358,6 +8380,7 @@ app.post('/work-orders', authenticate, withMulter(upload.any()), async (req, res
       sitePhone = null,
       customerPhone = null,
       customerEmail = null,
+      extraContacts = null,
       notes = null,
 
       poSupplier = null,
@@ -8402,7 +8425,7 @@ app.post('/work-orders', authenticate, withMulter(upload.any()), async (req, res
       'workOrderNumber','poNumber','customer','siteLocation','siteAddress','billingAddress',
       'problemDescription','status',
       'pdfPath','estimatePdfPath','poPdfPath','photoPath',
-      'billingPhone','sitePhone','customerPhone','customerEmail','notes',
+      'billingPhone','sitePhone','customerPhone','customerEmail','extraContacts','notes',
       'poSupplier','poPickedUp',
       'scheduledDate','scheduledEnd',
       'referralSource'
@@ -8425,6 +8448,7 @@ app.post('/work-orders', authenticate, withMulter(upload.any()), async (req, res
       sitePhone || null,
       customerPhone || null,
       customerEmail || null,
+      normalizeExtraContacts(extraContacts),
       notes,
       poSupplier || null,
       Number(poPickedUp) ? 1 : 0,
@@ -8865,6 +8889,13 @@ app.put('/work-orders/:id/edit', authenticate, requireNumericParam('id'), withMu
 
     // Referral Source — only touch when the request explicitly included it, so a
     // photo-only or partial edit never wipes an existing value. Trim; store NULL if empty.
+    // Additional contacts — only touch when the request included the field,
+    // so a photo-only or partial edit never wipes the saved list.
+    if (Object.prototype.hasOwnProperty.call(req.body, 'extraContacts')) {
+      sql += `, extraContacts=?`;
+      params.push(normalizeExtraContacts(req.body.extraContacts));
+    }
+
     if (Object.prototype.hasOwnProperty.call(req.body, 'referralSource')) {
       const rs = req.body.referralSource;
       sql += `, referralSource=?`;

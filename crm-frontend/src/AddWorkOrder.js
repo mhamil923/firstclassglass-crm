@@ -187,6 +187,8 @@ export default function AddWorkOrder() {
   const [pdfFile, setPdfFile] = useState(null);
   const [estimatePdfFile, setEstimatePdfFile] = useState(null);
   const [photos, setPhotos] = useState([]); // multiple site photos
+  // Additional contacts (office vs on-site): rows of { label, phone, email }
+  const [extraContacts, setExtraContacts] = useState([]);
 
   // PDF extraction state
   const [extractPdfFile, setExtractPdfFile] = useState(null);
@@ -651,6 +653,10 @@ export default function AddWorkOrder() {
 
     form.append("customerPhone", workOrder.customerPhone || "");
     form.append("customerEmail", workOrder.customerEmail || "");
+    const cleanContacts = extraContacts.filter(
+      (c) => (c.phone || "").trim() || (c.email || "").trim()
+    );
+    if (cleanContacts.length) form.append("extraContacts", JSON.stringify(cleanContacts));
     form.append("referralSource", workOrder.referralSource || "");
     const primaryTechId = assignedTechIds[0] || workOrder.assignedTo || "";
     if (primaryTechId) form.append("assignedTo", primaryTechId);
@@ -953,6 +959,60 @@ export default function AddWorkOrder() {
                     placeholder="name@example.com"
                   />
                 </div>
+              </div>
+
+              <div className="awo-field" style={{ marginTop: 12 }}>
+                <label className="awo-label">Additional Contacts (optional)</label>
+                {extraContacts.map((c, i) => (
+                  <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
+                    <input
+                      className="awo-input"
+                      style={{ flex: "0 0 180px" }}
+                      placeholder="Label (On-site, Office…)"
+                      value={c.label}
+                      onChange={(e) =>
+                        setExtraContacts((a) => a.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))
+                      }
+                    />
+                    <input
+                      className="awo-input"
+                      type="tel"
+                      style={{ flex: "0 0 170px" }}
+                      placeholder="(###) ###-####"
+                      value={c.phone}
+                      onChange={(e) =>
+                        setExtraContacts((a) => a.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))
+                      }
+                    />
+                    <input
+                      className="awo-input"
+                      type="email"
+                      style={{ flex: 1 }}
+                      placeholder="name@example.com"
+                      value={c.email}
+                      onChange={(e) =>
+                        setExtraContacts((a) => a.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)))
+                      }
+                    />
+                    <button
+                      type="button"
+                      title="Remove contact"
+                      onClick={() => setExtraContacts((a) => a.filter((_, j) => j !== i))}
+                      style={{ background: "transparent", border: "none", color: "var(--accent-red, #dc2626)", fontSize: 18, cursor: "pointer", lineHeight: 1 }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExtraContacts((a) => (a.length >= 10 ? a : [...a, { label: "", phone: "", email: "" }]))
+                  }
+                  style={{ marginTop: 4, padding: "6px 12px", borderRadius: 8, border: "1px solid var(--accent-blue, #3b82f6)", background: "transparent", color: "var(--accent-blue, #3b82f6)", cursor: "pointer", fontWeight: 600 }}
+                >
+                  + Add Contact
+                </button>
               </div>
 
               <div className="awo-grid">
