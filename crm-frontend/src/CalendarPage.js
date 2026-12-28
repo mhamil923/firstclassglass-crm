@@ -32,6 +32,10 @@ const RBC_MAX = moment().startOf("day").add(21, "hours").toDate();
 const RBC_STYLE_MONTH = { height: "auto", minHeight: "78vh" };
 const RBC_STYLE_WEEK = { height: "auto", minHeight: "86vh" };
 const RBC_COMPONENTS = { event: CustomEvent };
+
+// Custom entries (time off / team events) are informational banners - they
+// are placed by their dates, not dragged around like jobs.
+const draggableUnlessCustom = (e) => e?.kind !== "custom";
 // StackedWeekView / StackedDayView / CardAgendaView are hoisted function
 // declarations, so referencing them here at module-eval time is fine.
 const RBC_VIEWS = {
@@ -40,7 +44,8 @@ const RBC_VIEWS = {
   day: StackedDayView,
   agenda: CardAgendaView,
 };
-const alwaysDraggable = () => true;
+// (was alwaysDraggable - custom time-off/event banners are the one thing
+// that should not drag, so the accessor now checks the kind)
 
 // ✅ Context lets the custom Day view (defined at module scope) access
 // parent state like the tech list and the assign-tech handler.
@@ -219,6 +224,30 @@ const clamp4 = {
    Event bubble (calendar)
 ========================= */
 function CustomEvent({ event }) {
+  // Time off / team events render as full-width all-day banners.
+  if (event?.kind === "custom") {
+    const bg = event.ceType === "timeoff" ? "#8b5cf6" : "#0d9488";
+    return (
+      <div
+        style={{
+          background: bg,
+          borderRadius: 6,
+          padding: "2px 8px",
+          fontSize: 12,
+          color: "#fff",
+          fontWeight: 600,
+          overflow: "hidden",
+          whiteSpace: "nowrap",
+          textOverflow: "ellipsis",
+          cursor: "pointer",
+        }}
+        title={`${event.title}${event.raw?.notes ? ` — ${event.raw.notes}` : ""}`}
+      >
+        {event.title}
+      </div>
+    );
+  }
+
   // Supplier pickups render as a distinct orange pill card (no popover, click → POs filtered)
   if (event?.kind === "pickup") {
     return (
@@ -327,7 +356,7 @@ function StackedWeekView(props) {
 
     for (const ev of events) {
       // Skip pickup events — rendered separately from supplierPickups state below.
-      if (ev.kind === "pickup") continue;
+      if (ev.kind === "pickup" || ev.kind === "custom") continue;
       const s = fromDbString(ev.start) || fromDbString(ev.scheduledDate) || null;
       if (!s) continue;
       const key = fmtDate(s);
@@ -832,6 +861,19 @@ export default function WorkOrderCalendar() {
   // Supplier pickups (a separate calendar event type rendered in orange)
   const [supplierPickups, setSupplierPickups] = useState([]);
   const [showPickupModal, setShowPickupModal] = useState(false);
+
+  // Custom calendar entries: tech time off + general team events
+  const [customEvents, setCustomEvents] = useState([]);
+  const [showEventModal, setShowEventModal] = useState(false);
+  const [ceType, setCeType] = useState("timeoff");
+  const [ceUserId, setCeUserId] = useState("");
+  const [ceTitle, setCeTitle] = useState("");
+  const [ceStart, setCeStart] = useState("");
+  const [ceEnd, setCeEnd] = useState("");
+  const [ceNotes, setCeNotes] = useState("");
+  const [ceSaving, setCeSaving] = useState(false);
+  const [ceDetail, setCeDetail] = useState(null); // clicked banner -> details/delete
+  const [ceUsers, setCeUsers] = useState([]); // full user list incl. Mark (vacations)
   const [pickupSupplier, setPickupSupplier] = useState('');
   const [pickupTech, setPickupTech] = useState('');
   const [pickupNotes, setPickupNotes] = useState('');
@@ -956,7 +998,9 @@ export default function WorkOrderCalendar() {
     // Fetch tech list for assignment dropdowns
     api.get("/users", { params: { assignees: 1 } })
       .then((res) => {
-        const list = (res.data || []).filter((u) => u.username !== "Mark");
+        const all = Array.isArray(res.data) ? res.data : [];
+        setCeUsers(all); // time-off dropdown includes everyone, Mark too
+        const list = all.filter((u) => u.username !== "Mark");
         setTechs(list);
       })
       .catch((e) => console.error("⚠️ Error loading techs:", e));
@@ -1085,6 +1129,14 @@ export default function WorkOrderCalendar() {
       });
 
       setEvents(mapped);
+
+      // Custom entries (time off / team events) for the same visible range
+      try {
+        const ce = await api.get("/calendar/custom-events", { params: { start, end } });
+        setCustomEvents(Array.isArray(ce.data) ? ce.data : []);
+      } catch (ceErr) {
+        console.error("⚠️ Error fetching custom calendar events:", ceErr);
+      }
     } catch (e) {
       console.error("⚠️ Error fetching calendar:", e);
     }
@@ -1198,7 +1250,7 @@ export default function WorkOrderCalendar() {
       // Filter to the clicked day using date-only string comparison (defensive
       // against timezone shifts and mixed datetime formats).
       const filteredForDay = list.filter((ev) => {
-        if (ev?.kind === "pickup") return false;
+        if (ev?.kind === "pickup" || ev?.kind === "custom") return false;
         const raw = ev.start || ev.scheduledDate;
         if (!raw) return false;
         const eventDateStr = (raw instanceof Date)
@@ -1426,6 +1478,7 @@ export default function WorkOrderCalendar() {
 
   /* ===== react-big-calendar interactions ===== */
   function handleEventDrop({ event, start, end }) {
+    if (event?.kind === "custom") return; // banners are not draggable
     if (event?.kind === "pickup") {
       api
         .put(`/supplier-pickups/${event.pickupId}`, { scheduledDate: fmtDate(start) })
@@ -1567,6 +1620,10 @@ export default function WorkOrderCalendar() {
   }
 
   function onSelectEvent(event) {
+    if (event?.kind === "custom") {
+      setCeDetail(event.raw);
+      return;
+    }
     if (event?.kind === "pickup") return;
     // In month view, a single click on an event pill should open the DAY
     // modal showing all jobs for that day (not the edit modal for just one).
@@ -1644,8 +1701,31 @@ export default function WorkOrderCalendar() {
         };
       });
 
-    return [...woEvents, ...pickupEvents];
-  }, [events, supplierPickups]);
+    const customMapped = customEvents.map((c) => {
+      const startStr = String(c.startDate).split("T")[0];
+      const endStr = String(c.endDate || c.startDate).split("T")[0];
+      const start = moment(startStr, "YYYY-MM-DD").startOf("day").toDate();
+      // RBC treats an allDay event's end as exclusive, so +1 day covers endDate.
+      const end = moment(endStr, "YYYY-MM-DD").startOf("day").add(1, "day").toDate();
+      const label =
+        c.type === "timeoff"
+          ? `🏖 ${c.userName || "Time off"}${c.title ? ` — ${c.title}` : " — Off"}`
+          : `📅 ${c.title || "Event"}`;
+      return {
+        id: `ce-${c.id}`,
+        ceId: c.id,
+        kind: "custom",
+        ceType: c.type,
+        title: label,
+        start,
+        end,
+        allDay: true,
+        raw: c,
+      };
+    });
+
+    return [...customMapped, ...woEvents, ...pickupEvents];
+  }, [events, supplierPickups, customEvents]);
 
   // Context value for the custom Day view's tech dropdown. MUST be memoized:
   // a fresh object each render makes every context consumer (i.e. every event
@@ -1746,7 +1826,7 @@ export default function WorkOrderCalendar() {
 
   /* RBC event styling — orange for pickups, default for work orders */
   const eventPropGetter = useCallback((event) => {
-    if (event?.kind === "pickup") {
+    if (event?.kind === "pickup" || event?.kind === "custom") {
       // Hide RBC's default event chrome — the pill is rendered inside CustomEvent.
       return {
         style: {
@@ -1822,6 +1902,20 @@ export default function WorkOrderCalendar() {
                   </button>
                 ) : null}
               </div>
+
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const today = moment().format("YYYY-MM-DD");
+                  setCeType("timeoff"); setCeUserId(""); setCeTitle("");
+                  setCeStart(today); setCeEnd(today); setCeNotes("");
+                  setShowEventModal(true);
+                }}
+                type="button"
+                style={{ marginBottom: 8, background: "#7c3aed", borderColor: "#7c3aed" }}
+              >
+                🏖 Add Time Off / Event
+              </button>
 
               <button
                 className="btn btn-primary"
@@ -2117,7 +2211,7 @@ export default function WorkOrderCalendar() {
             min={RBC_MIN}
             max={RBC_MAX}
             selectable
-            draggableAccessor={alwaysDraggable}
+            draggableAccessor={draggableUnlessCustom}
             dragFromOutsideItem={() => dragItemRef.current}
             onDropFromOutside={handleDropFromOutside}
             onEventDrop={handleEventDrop}
@@ -2579,6 +2673,126 @@ export default function WorkOrderCalendar() {
                   alert('Failed: '+(err.response?.data?.error||err.message));
                 }
               }} style={{padding:'8px 16px',borderRadius:6,background:'#3b82f6',color:'#fff',border:'none',cursor:'pointer'}}>Save</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Add Time Off / Event modal ---------- */}
+      {showEventModal && (
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,background:'rgba(0,0,0,0.5)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center'}}>
+          <div style={{background:'#1f2937',borderRadius:12,padding:24,width:500,maxWidth:'90vw'}}>
+            <h3 style={{color:'#fff',marginBottom:16}}>Add to Calendar</h3>
+
+            <div style={{display:'flex',gap:8,marginBottom:14}}>
+              <button onClick={()=>setCeType('timeoff')}
+                style={{flex:1,padding:'8px 0',borderRadius:6,border:'none',cursor:'pointer',fontWeight:600,
+                  background:ceType==='timeoff'?'#8b5cf6':'#374151',color:'#fff'}}>🏖 Time Off</button>
+              <button onClick={()=>setCeType('event')}
+                style={{flex:1,padding:'8px 0',borderRadius:6,border:'none',cursor:'pointer',fontWeight:600,
+                  background:ceType==='event'?'#0d9488':'#374151',color:'#fff'}}>📅 Event</button>
+            </div>
+
+            {ceType === 'timeoff' ? (
+              <>
+                <label style={{color:'#9ca3af',fontSize:12}}>WHO IS OFF *</label>
+                <select value={ceUserId} onChange={e=>setCeUserId(e.target.value)}
+                  style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:12,marginTop:4}}>
+                  <option value=''>— Select person —</option>
+                  {ceUsers.map(u=><option key={u.id} value={u.id}>{u.username}</option>)}
+                </select>
+                <label style={{color:'#9ca3af',fontSize:12}}>REASON (OPTIONAL)</label>
+                <input value={ceTitle} onChange={e=>setCeTitle(e.target.value)} placeholder='Vacation, appointment…'
+                  style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:12,marginTop:4,boxSizing:'border-box'}} />
+              </>
+            ) : (
+              <>
+                <label style={{color:'#9ca3af',fontSize:12}}>EVENT TITLE *</label>
+                <input value={ceTitle} onChange={e=>setCeTitle(e.target.value)} placeholder='Team meeting, shop closed…'
+                  style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:12,marginTop:4,boxSizing:'border-box'}} />
+              </>
+            )}
+
+            <div style={{display:'flex',gap:8}}>
+              <div style={{flex:1}}>
+                <label style={{color:'#9ca3af',fontSize:12}}>FIRST DAY *</label>
+                <input type='date' value={ceStart}
+                  onChange={e=>{ setCeStart(e.target.value); if(!ceEnd || ceEnd < e.target.value) setCeEnd(e.target.value); }}
+                  style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:12,marginTop:4,boxSizing:'border-box'}} />
+              </div>
+              <div style={{flex:1}}>
+                <label style={{color:'#9ca3af',fontSize:12}}>LAST DAY *</label>
+                <input type='date' value={ceEnd} min={ceStart} onChange={e=>setCeEnd(e.target.value)}
+                  style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:12,marginTop:4,boxSizing:'border-box'}} />
+              </div>
+            </div>
+
+            <label style={{color:'#9ca3af',fontSize:12}}>NOTES</label>
+            <textarea value={ceNotes} onChange={e=>setCeNotes(e.target.value)} placeholder='Optional notes…'
+              style={{width:'100%',padding:8,borderRadius:6,background:'#374151',color:'#fff',border:'1px solid #4b5563',marginBottom:16,marginTop:4,height:70,boxSizing:'border-box'}} />
+
+            <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
+              <button onClick={()=>setShowEventModal(false)}
+                style={{padding:'8px 16px',borderRadius:6,background:'#374151',color:'#fff',border:'none',cursor:'pointer'}}>Cancel</button>
+              <button disabled={ceSaving} onClick={async()=>{
+                if(ceType==='timeoff' && !ceUserId){ alert('Pick who is taking time off.'); return; }
+                if(ceType==='event' && !ceTitle.trim()){ alert('Enter an event title.'); return; }
+                if(!ceStart){ alert('Pick the first day.'); return; }
+                setCeSaving(true);
+                try{
+                  const {data}=await api.post('/calendar/custom-events',{
+                    type:ceType, title:ceTitle.trim()||null,
+                    userId:ceType==='timeoff'?Number(ceUserId):null,
+                    startDate:ceStart, endDate:ceEnd||ceStart, notes:ceNotes.trim()||null,
+                  });
+                  setCustomEvents(prev=>[...prev,data]);
+                  setShowEventModal(false);
+                }catch(err){
+                  alert('Failed: '+(err.response?.data?.error||err.message));
+                }finally{ setCeSaving(false); }
+              }} style={{padding:'8px 16px',borderRadius:6,background:'#3b82f6',color:'#fff',border:'none',cursor:'pointer',opacity:ceSaving?0.6:1}}>
+                {ceSaving?'Saving…':'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- Calendar entry details / delete ---------- */}
+      {ceDetail && (
+        <div style={{position:'fixed',top:0,left:0,right:0,bottom:0,background:'rgba(0,0,0,0.5)',zIndex:1000,display:'flex',alignItems:'center',justifyContent:'center'}}
+             onClick={()=>setCeDetail(null)}>
+          <div style={{background:'#1f2937',borderRadius:12,padding:24,width:440,maxWidth:'90vw'}} onClick={e=>e.stopPropagation()}>
+            <h3 style={{color:'#fff',marginBottom:6}}>
+              {ceDetail.type==='timeoff' ? `🏖 ${ceDetail.userName||'Time off'} — Time Off` : `📅 ${ceDetail.title||'Event'}`}
+            </h3>
+            {ceDetail.type==='timeoff' && ceDetail.title ? (
+              <div style={{color:'#d1d5db',marginBottom:6}}>{ceDetail.title}</div>
+            ) : null}
+            <div style={{color:'#9ca3af',marginBottom:6}}>
+              {(() => {
+                const s = String(ceDetail.startDate).split('T')[0];
+                const e2 = String(ceDetail.endDate||ceDetail.startDate).split('T')[0];
+                return s===e2
+                  ? moment(s,'YYYY-MM-DD').format('ddd, MMM D, YYYY')
+                  : `${moment(s,'YYYY-MM-DD').format('ddd, MMM D')} – ${moment(e2,'YYYY-MM-DD').format('ddd, MMM D, YYYY')}`;
+              })()}
+            </div>
+            {ceDetail.notes ? <div style={{color:'#d1d5db',fontSize:14,marginBottom:6}}>{ceDetail.notes}</div> : null}
+            {ceDetail.createdBy ? <div style={{color:'#6b7280',fontSize:12,marginBottom:14}}>Added by {ceDetail.createdBy}</div> : <div style={{marginBottom:14}} />}
+            <div style={{display:'flex',justifyContent:'space-between'}}>
+              <button onClick={async()=>{
+                if(!window.confirm('Remove this from the calendar?')) return;
+                try{
+                  await api.delete(`/calendar/custom-events/${ceDetail.id}`);
+                  setCustomEvents(prev=>prev.filter(c=>c.id!==ceDetail.id));
+                  setCeDetail(null);
+                }catch(err){
+                  alert('Failed to delete: '+(err.response?.data?.error||err.message));
+                }
+              }} style={{padding:'8px 16px',borderRadius:6,background:'#b91c1c',color:'#fff',border:'none',cursor:'pointer'}}>Delete</button>
+              <button onClick={()=>setCeDetail(null)}
+                style={{padding:'8px 16px',borderRadius:6,background:'#374151',color:'#fff',border:'none',cursor:'pointer'}}>Close</button>
             </div>
           </div>
         </div>

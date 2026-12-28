@@ -950,6 +950,32 @@ async function ensureSupplierPickupsTable() {
 
 ensureSupplierPickupsTable().catch(() => {});
 
+// Calendar entries that are not work orders: tech time off and general team
+// events, shown as all-day banners on the CRM calendar.
+async function ensureCalendarEventsTable() {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS calendar_events (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        type VARCHAR(16) NOT NULL DEFAULT 'event',
+        title VARCHAR(255) NULL,
+        userId INT NULL,
+        startDate DATE NOT NULL,
+        endDate DATE NOT NULL,
+        notes TEXT NULL,
+        createdBy VARCHAR(64) NULL,
+        createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_calendar_events_range (startDate, endDate)
+      )
+    `);
+    console.log('[Calendar Events Table] calendar_events table ready');
+  } catch (e) {
+    console.warn('[Calendar Events Table] Could not create calendar_events:', e.message);
+  }
+}
+
+ensureCalendarEventsTable().catch(() => {});
+
 // ─── EXPENSES (operating expenses + entered materials for the real P&L) ──────
 // Fixed category list — the SINGLE SOURCE OF TRUTH, exposed at GET /expense-categories
 // and consumed by both backend validation and the frontend dropdown.
@@ -11114,6 +11140,74 @@ app.put('/purchase-orders/:id/mark-picked-up', authenticate, requireNumericParam
 // ─── SUPPLIER PICKUPS (calendar event type) ─────────────────────────────────
 
 // GET /supplier-pickups?date=YYYY-MM-DD  (date is optional)
+/* =========================================================================
+ * CUSTOM CALENDAR EVENTS (time off + team events)
+ * ======================================================================= */
+
+// List entries overlapping [start, end] (dates inclusive).
+app.get('/calendar/custom-events', authenticate, async (req, res) => {
+  try {
+    const { start, end } = req.query;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(start)) || !/^\d{4}-\d{2}-\d{2}$/.test(String(end))) {
+      return res.status(400).json({ error: 'start and end (YYYY-MM-DD) are required' });
+    }
+    const [rows] = await db.query(
+      `SELECT ce.*, u.username AS userName
+         FROM calendar_events ce
+         LEFT JOIN users u ON ce.userId = u.id
+        WHERE ce.startDate <= ? AND ce.endDate >= ?
+        ORDER BY ce.startDate ASC, ce.id ASC`,
+      [end, start]
+    );
+    res.json(rows);
+  } catch (e) {
+    console.error('[calendar custom-events list]', e.message);
+    res.status(500).json({ error: 'Failed to load calendar events.' });
+  }
+});
+
+app.post('/calendar/custom-events', authenticate, async (req, res) => {
+  try {
+    const { type = 'event', title = '', userId = null, startDate, endDate, notes = null } = req.body || {};
+    const t = type === 'timeoff' ? 'timeoff' : 'event';
+    const sd = String(startDate || '').slice(0, 10);
+    const ed = String(endDate || startDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed)) {
+      return res.status(400).json({ error: 'A valid start date is required.' });
+    }
+    if (ed < sd) return res.status(400).json({ error: 'End date is before start date.' });
+    const cleanTitle = String(title || '').trim().slice(0, 255);
+    if (t === 'event' && !cleanTitle) return res.status(400).json({ error: 'A title is required for events.' });
+    if (t === 'timeoff' && !Number.isFinite(Number(userId))) {
+      return res.status(400).json({ error: 'Pick who is taking time off.' });
+    }
+    const [r] = await db.execute(
+      'INSERT INTO calendar_events (type, title, userId, startDate, endDate, notes, createdBy) VALUES (?,?,?,?,?,?,?)',
+      [t, cleanTitle || null, t === 'timeoff' ? Number(userId) : null, sd, ed,
+       (typeof notes === 'string' && notes.trim()) ? notes.trim() : null,
+       req.user?.username || null]
+    );
+    const [[row]] = await db.query(
+      'SELECT ce.*, u.username AS userName FROM calendar_events ce LEFT JOIN users u ON ce.userId = u.id WHERE ce.id = ?',
+      [r.insertId]
+    );
+    res.json(row);
+  } catch (e) {
+    console.error('[calendar custom-events create]', e.message);
+    res.status(500).json({ error: 'Failed to save calendar event.' });
+  }
+});
+
+app.delete('/calendar/custom-events/:id', authenticate, requireNumericParam('id'), async (req, res) => {
+  try {
+    await db.execute('DELETE FROM calendar_events WHERE id = ?', [Number(req.params.id)]);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[calendar custom-events delete]', e.message);
+    res.status(500).json({ error: 'Failed to delete calendar event.' });
+  }
+});
+
 app.get('/supplier-pickups', authenticate, async (req, res) => {
   try {
     const dateQ = String(req.query.date || '').trim();
