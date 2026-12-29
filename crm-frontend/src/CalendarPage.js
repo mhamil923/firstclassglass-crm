@@ -996,11 +996,15 @@ export default function WorkOrderCalendar() {
   useEffect(() => {
     refreshLists();
     // Fetch tech list for assignment dropdowns
+    // Full user list (owner included) for the time-off dropdown; the
+    // assignees=1 endpoint filters to techs server-side, which left Mark out.
+    api.get("/users")
+      .then((res) => setCeUsers(Array.isArray(res.data) ? res.data : []))
+      .catch((e) => console.error("⚠️ Error loading users:", e));
+
     api.get("/users", { params: { assignees: 1 } })
       .then((res) => {
-        const all = Array.isArray(res.data) ? res.data : [];
-        setCeUsers(all); // time-off dropdown includes everyone, Mark too
-        const list = all.filter((u) => u.username !== "Mark");
+        const list = (Array.isArray(res.data) ? res.data : []).filter((u) => u.username !== "Mark");
         setTechs(list);
       })
       .catch((e) => console.error("⚠️ Error loading techs:", e));
@@ -1867,25 +1871,18 @@ export default function WorkOrderCalendar() {
   return (
     <div ref={pageRootRef} className="calendar-page">
       <div className="container-fluid p-0">
-        <h2 className="calendar-title">Work Order Calendar</h2>
-
-        {/* Search & Unscheduled strip */}
+        {/* Toolbar: title, search and actions on one line; strip below */}
         <div className="unscheduled-container">
-          <div
-            className="d-flex align-items-center justify-content-between flex-wrap"
-            style={{ gap: 12 }}
-          >
-            <h4 className="mb-0">
-              {unscheduledSearch ? "Search Results (All Work Orders)" : "Unscheduled Work Orders"}
-              <span className="cal-count-badge">{listForStrip.length}</span>
-            </h4>
+          <div className="cal-topbar">
+            <h2 className="cal-topbar-title">Work Order Calendar</h2>
 
-            <div className="d-flex align-items-center" style={{ gap: 8, flexWrap: "wrap" }}>
-              <div className="input-group" style={{ maxWidth: 620 }}>
+            <div className="cal-topbar-actions">
+              <div className="input-group cal-topbar-search">
                 <input
                   type="text"
                   className="form-control"
-                  placeholder="Search customer, site location, site address, WO #, or PO # (includes scheduled)"
+                  placeholder="Search all work orders…"
+                  title="Search customer, site location, site address, WO # or PO # (includes scheduled)"
                   value={unscheduledSearch}
                   onFocus={ensureAllOrdersLoaded}
                   onChange={(e) => {
@@ -1912,20 +1909,37 @@ export default function WorkOrderCalendar() {
                   setShowEventModal(true);
                 }}
                 type="button"
-                style={{ marginBottom: 8, background: "#7c3aed", borderColor: "#7c3aed" }}
+                style={{ background: "#7c3aed", borderColor: "#7c3aed", whiteSpace: "nowrap" }}
               >
-                🏖 Add Time Off / Event
+                🏖 Time Off / Event
               </button>
 
               <button
                 className="btn btn-primary"
                 onClick={() => { setPickupSupplier(''); setPickupTech(''); setPickupNotes(''); setShowPickupModal(true); }}
                 type="button"
-                style={{ marginBottom: 12 }}
+                style={{ whiteSpace: "nowrap" }}
               >
                 + Supplier Pickup
               </button>
             </div>
+          </div>
+
+          <div className="cal-subbar">
+            <h4 className="mb-0">
+              {unscheduledSearch ? "Search Results (All Work Orders)" : "Unscheduled Work Orders"}
+              <span className="cal-count-badge">{listForStrip.length}</span>
+            </h4>
+
+            {pastDueOrders.length > 0 && (
+              <div
+                className="cal-pastdue-chip"
+                onClick={() => setShowPastDue(!showPastDue)}
+                title="Scheduled dates that passed without completion"
+              >
+                ⚠ {pastDueOrders.length} Past Due {showPastDue ? "▲" : "▼"}
+              </div>
+            )}
           </div>
 
           {unscheduledSearch && (
@@ -1936,28 +1950,8 @@ export default function WorkOrderCalendar() {
             </div>
           )}
 
-          {pastDueOrders.length > 0 && (
-            <div style={{ marginBottom: 12, marginTop: 12 }}>
-              <div
-                onClick={() => setShowPastDue(!showPastDue)}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  cursor: "pointer",
-                  marginBottom: showPastDue ? 8 : 0,
-                }}
-                className="cal-rail-head cal-rail-head-late"
-              >
-                <span className="cal-rail-title">⚠ Past Due</span>
-                <span className="cal-count-badge cal-count-badge-late">{pastDueOrders.length}</span>
-                <span className="cal-rail-hint">
-                  {showPastDue ? "▲ Hide" : "▼ Show"} — scheduled dates that passed without completion
-                </span>
-              </div>
-
-              {showPastDue && (
-                <div className="cal-rail cal-rail-pastdue" onWheel={railWheel}>
+          {pastDueOrders.length > 0 && showPastDue && (
+            <div className="cal-rail cal-rail-pastdue" onWheel={railWheel}>
                   {pastDueOrders.map((wo) => {
                     const late = daysLate(wo.scheduledDate);
                     return (
@@ -1985,8 +1979,6 @@ export default function WorkOrderCalendar() {
                     </div>
                     );
                   })}
-                </div>
-              )}
             </div>
           )}
 
