@@ -2337,3 +2337,18 @@
 .cal-rail-pastdue {
   margin-bottom: 12px;
 }
+
+
+/* ---- Toolbar v2: no page title; search + actions left-aligned, one row ---- */
+.cal-topbar {
+  justify-content: flex-start;
+}
+.cal-topbar .input-group {
+  margin-bottom: 0; /* the container-wide input-group margin broke row alignment */
+}
+.cal-topbar-search {
+  flex: 0 1 340px;
+}
+.cal-topbar .btn {
+  flex: 0 0 auto;
+}

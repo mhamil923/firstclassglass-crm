@@ -1874,9 +1874,6 @@ export default function WorkOrderCalendar() {
         {/* Toolbar: title, search and actions on one line; strip below */}
         <div className="unscheduled-container">
           <div className="cal-topbar">
-            <h2 className="cal-topbar-title">Work Order Calendar</h2>
-
-            <div className="cal-topbar-actions">
               <div className="input-group cal-topbar-search">
                 <input
                   type="text"
@@ -1922,7 +1919,6 @@ export default function WorkOrderCalendar() {
               >
                 + Supplier Pickup
               </button>
-            </div>
           </div>
 
           <div className="cal-subbar">
